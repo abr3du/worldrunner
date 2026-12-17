@@ -55,4 +55,15 @@ class NewRecordingsTest {
         val morning = recorded("a", "07:00", "07:40")
         assertEquals(listOf(morning), newRecordings(listOf(morning), listOf(manual)))
     }
+
+    @Test
+    fun `known package names map to supported source apps`() {
+        assertEquals(RunSourceApp.GoogleHealth, RunSourceApp.fromPackage("com.google.android.apps.fitness"))
+        assertEquals(RunSourceApp.GarminConnect, RunSourceApp.fromPackage("com.garmin.android.apps.connectmobile"))
+        assertEquals(RunSourceApp.Strava, RunSourceApp.fromPackage("com.strava"))
+        assertEquals(RunSourceApp.Wahoo, RunSourceApp.fromPackage("com.wahoofitness.fitness"))
+        assertEquals(RunSourceApp.Wahoo, RunSourceApp.fromPackage("com.wahoofitness.systm"))
+        assertEquals(RunSourceApp.Other, RunSourceApp.fromPackage("com.example.unknown"))
+        assertEquals(RunSourceApp.Other, RunSourceApp.fromPackage(null))
+    }
 }

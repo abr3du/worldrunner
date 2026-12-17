@@ -47,6 +47,8 @@ class FakeGameStore(
 
     fun setUnit(unit: DistanceUnit) = _runner.update { it.copy(unit = unit) }
 
+    fun setAutoImportRuns(enabled: Boolean) = _runner.update { it.copy(autoImportRuns = enabled) }
+
     fun logRun(date: LocalDate, distance: Distance, recording: RecordedRun? = null): RunValidation {
         val sameDay = _runs.value.filter { it.date == date }.map { it.distance }.sum()
         val result = validateRun(distance, date, LocalDate.now(clock), clock.instant(), sameDay)

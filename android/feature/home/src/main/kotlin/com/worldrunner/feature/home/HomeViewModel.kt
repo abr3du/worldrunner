@@ -40,6 +40,7 @@ data class HomeUiState(
     val teams: List<TeamDetail>,
     val logRun: LogRunState?,
     val import: ImportState = ImportState(),
+    val autoImportRuns: Boolean = false,
 )
 
 /**
@@ -101,6 +102,7 @@ class HomeViewModel @Inject constructor(
             teams = teams,
             logRun = form,
             import = importState,
+            autoImportRuns = runner.autoImportRuns,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
@@ -152,6 +154,17 @@ class HomeViewModel @Inject constructor(
                     null
                 }
             }
+        }
+    }
+
+    /** Silently imports new recordings on app open when auto-import is enabled and permission is already granted. */
+    fun autoImportIfEnabled() {
+        if (import.value.busy || uiState.value?.autoImportRuns != true) return
+        if (recordedRuns.availability() != RecordedRunAvailability.Available) return
+        runImport { since ->
+            if (!recordedRuns.hasPermissions()) return@runImport null
+            val result = runRepository.importRuns(recordedRuns.read(since))
+            if (result.imported > 0 || result.rejected > 0) ImportMessage.Done(result) else null
         }
     }
 

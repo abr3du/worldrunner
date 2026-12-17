@@ -2,4 +2,42 @@
     <string name="units">Units</string>
     <string name="kilometres">Kilometres</string>
     <string name="miles">Miles</string>
+    <string name="health_connect_heading">Health Connect</string>
+    <string name="health_connect_summary">Worldrunner reads on-foot runs from Health Connect on your phone, where Google Health, Garmin Connect, Strava and Wahoo share their recordings.</string>
+    <string name="status_connected">Connected</string>
+    <string name="status_permission_needed">Permission needed</string>
+    <string name="status_update_required">Update required</string>
+    <string name="status_unavailable">Unavailable</string>
+    <string name="connect_health_connect">Connect Health Connect</string>
+    <string name="import_now">Import runs now</string>
+    <string name="importing_runs">Importing runs…</string>
+    <string name="health_connect_settings">Health Connect settings</string>
+    <string name="open_play_store">Open Play Store</string>
+    <string name="auto_import_title">Auto-import on app open</string>
+    <string name="auto_import_subtitle">Check Health Connect for new runs whenever you open Home</string>
+    <string name="connected_apps_heading">Apps that share with Health Connect</string>
+    <string name="app_installed">Installed</string>
+    <string name="app_not_installed">Not installed</string>
+    <string name="open_app">Open</string>
+    <string name="source_google_health">Google Health / Fit</string>
+    <string name="source_garmin_connect">Garmin Connect</string>
+    <string name="source_strava">Strava</string>
+    <string name="source_wahoo">Wahoo</string>
+    <string name="source_other">Health Connect</string>
+    <string name="setup_google_health">Google Fit → Profile → Settings → Sync Fit with Health Connect</string>
+    <string name="setup_garmin_connect">Garmin Connect → More → Settings → Connected Apps → Health Connect</string>
+    <string name="setup_strava">Strava → You → Settings → Manage apps and devices → Health Connect</string>
+    <string name="setup_wahoo">Wahoo → Profile → Authorized Apps → Health Connect</string>
+    <string name="setup_other">Enable Health Connect sharing in your running app\'s settings</string>
+    <plurals name="import_done">
+        <item quantity="one">Imported %1$d run.</item>
+        <item quantity="other">Imported %1$d runs.</item>
+    </plurals>
+    <string name="import_none_new">No new runs to import.</string>
+    <plurals name="import_rejected">
+        <item quantity="one">%1$d run was skipped: it has no distance or is over the run limits.</item>
+        <item quantity="other">%1$d runs were skipped: they have no distance or are over the run limits.</item>
+    </plurals>
+    <string name="import_permission_denied">Allow Worldrunner to read exercise and distance in Health Connect to import runs.</string>
+    <string name="import_failed">Couldn\'t read runs from Health Connect. Try again.</string>
 </resources>

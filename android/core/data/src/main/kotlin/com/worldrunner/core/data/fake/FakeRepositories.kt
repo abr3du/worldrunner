@@ -29,6 +29,8 @@ class FakeRunnerRepository @Inject constructor(private val store: FakeGameStore)
     override val runner: Flow<Runner> = store.runner
 
     override suspend fun setUnit(unit: DistanceUnit) = store.setUnit(unit)
+
+    override suspend fun setAutoImportRuns(enabled: Boolean) = store.setAutoImportRuns(enabled)
 }
 
 class FakeRunRepository @Inject constructor(private val store: FakeGameStore) : RunRepository {

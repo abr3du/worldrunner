@@ -14,6 +14,7 @@ import com.worldrunner.core.data.fake.FakeRunnerRepository
 import com.worldrunner.core.data.fake.FakeTeamRepository
 import com.worldrunner.core.model.Distance
 import com.worldrunner.core.model.RecordedRun
+import com.worldrunner.core.model.RunSourceApp
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import org.junit.Assert.assertEquals
@@ -41,13 +42,20 @@ class ImportRunsJourneyTest {
         FakeRunnerRepository(store), FakeRunRepository(store), FakeTeamRepository(store), source, clock,
     )
 
-    private fun recorded(id: String, date: String, start: String, end: String, km: Double) = RecordedRun(
-        id, Instant.parse("${date}T$start:00Z"), Instant.parse("${date}T$end:00Z"), LocalDate.parse(date), Distance.kilometres(km),
+    private fun recorded(
+        id: String,
+        date: String,
+        start: String,
+        end: String,
+        km: Double,
+        sourceApp: RunSourceApp = RunSourceApp.Other,
+    ) = RecordedRun(
+        id, Instant.parse("${date}T$start:00Z"), Instant.parse("${date}T$end:00Z"), LocalDate.parse(date), Distance.kilometres(km), sourceApp,
     )
 
-    private val garminMorning = recorded("garmin-1", "2026-09-22", "07:00", "07:45", 8.4)
-    private val stravaCopy = recorded("strava-1", "2026-09-22", "07:01", "07:46", 8.4)
-    private val walk = recorded("garmin-2", "2026-09-21", "12:00", "12:30", 2.6)
+    private val garminMorning = recorded("garmin-1", "2026-09-22", "07:00", "07:45", 8.4, RunSourceApp.GarminConnect)
+    private val stravaCopy = recorded("strava-1", "2026-09-22", "07:01", "07:46", 8.4, RunSourceApp.Strava)
+    private val walk = recorded("garmin-2", "2026-09-21", "12:00", "12:30", 2.6, RunSourceApp.Wahoo)
 
     private fun showHome() = compose.setContent { HomeRoute(onTeamClick = {}, viewModel = viewModel) }
 
@@ -128,5 +136,30 @@ class ImportRunsJourneyTest {
         compose.onNodeWithText("Import runs from Health Connect").performClick()
 
         compose.onNodeWithText("Health Connect isn't available on this phone.").assertIsDisplayed()
+    }
+
+    @Test
+    fun importedRunsShowTheirSourceApp() {
+        source.recordings = listOf(garminMorning, walk)
+        showHome()
+
+        compose.onNodeWithText("Import runs from Health Connect").performClick()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Imported from Garmin Connect"))
+        compose.onNodeWithText("Imported from Garmin Connect").assertIsDisplayed()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Imported from Wahoo"))
+        compose.onNodeWithText("Imported from Wahoo").assertIsDisplayed()
+    }
+
+    @Test
+    fun autoImportImportsNewRunsWhenEnabled() {
+        store.setAutoImportRuns(true)
+        source.recordings = listOf(
+            recorded("google-1", "2026-09-22", "09:00", "09:30", 5.2, RunSourceApp.GoogleHealth),
+        )
+        showHome()
+
+        compose.onNodeWithText("Imported 1 run.").assertIsDisplayed()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Imported from Google Health"))
+        compose.onNodeWithText("Imported from Google Health").assertIsDisplayed()
     }
 }

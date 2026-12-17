@@ -19,7 +19,7 @@
     <string name="error_over_day_limit">Runs on one day can total at most %1$s</string>
     <string name="import_runs">Import runs from Health Connect</string>
     <string name="importing_runs">Importing runs…</string>
-    <string name="import_runs_sources">Runs from Garmin Connect, Strava and other apps that share with Health Connect, in the weeks still open</string>
+    <string name="import_runs_sources">Runs from Google Health, Garmin Connect, Strava, Wahoo and other apps that share with Health Connect, in the weeks still open</string>
     <plurals name="import_done">
         <item quantity="one">Imported %1$d run.</item>
         <item quantity="other">Imported %1$d runs.</item>
@@ -34,4 +34,10 @@
     <string name="import_permission_denied">Allow Worldrunner to read exercise and distance in Health Connect to import runs.</string>
     <string name="import_failed">Couldn\'t read runs from Health Connect. Try again.</string>
     <string name="import_open">Open</string>
+    <string name="imported_from">Imported from %1$s</string>
+    <string name="source_google_health">Google Health</string>
+    <string name="source_garmin_connect">Garmin Connect</string>
+    <string name="source_strava">Strava</string>
+    <string name="source_wahoo">Wahoo</string>
+    <string name="source_health_connect">Health Connect</string>
 </resources>

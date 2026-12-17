@@ -48,11 +48,13 @@ import androidx.core.net.toUri
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.worldrunner.core.designsystem.SyncStatusLabel
 import com.worldrunner.core.model.Distance
 import com.worldrunner.core.model.ImportResult
 import com.worldrunner.core.model.Run
+import com.worldrunner.core.model.RunSourceApp
 import com.worldrunner.core.model.TeamDetail
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -72,6 +74,10 @@ fun HomeRoute(onTeamClick: (String) -> Unit, viewModel: HomeViewModel = hiltView
             viewModel.onPermissionRequestLaunched()
             permissions.launch(it)
         }
+    }
+    LifecycleResumeEffect(current.autoImportRuns) {
+        if (current.autoImportRuns) viewModel.autoImportIfEnabled()
+        onPauseOrDispose {}
     }
     ImportMessageEffect(current.import.message, snackbar, viewModel::onImportMessageShown)
     HomeScreen(
@@ -238,10 +244,28 @@ private fun RunRow(run: Run, state: HomeUiState) {
                 run.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)),
                 style = MaterialTheme.typography.bodySmall,
             )
+            run.recording?.let { recording ->
+                Text(
+                    stringResource(R.string.imported_from, sourceAppName(recording.sourceApp)),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         Box { SyncStatusLabel(run.status) }
     }
 }
+
+@Composable
+private fun sourceAppName(app: RunSourceApp): String = stringResource(
+    when (app) {
+        RunSourceApp.GoogleHealth -> R.string.source_google_health
+        RunSourceApp.GarminConnect -> R.string.source_garmin_connect
+        RunSourceApp.Strava -> R.string.source_strava
+        RunSourceApp.Wahoo -> R.string.source_wahoo
+        RunSourceApp.Other -> R.string.source_health_connect
+    },
+)
 
 @Composable
 private fun SectionHeading(text: String) {

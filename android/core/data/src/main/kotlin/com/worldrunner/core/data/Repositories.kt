@@ -1,5 +1,6 @@
 package com.worldrunner.core.data
 
+import com.worldrunner.core.model.ConnectedAppStatus
 import com.worldrunner.core.model.Distance
 import com.worldrunner.core.model.DistanceUnit
 import com.worldrunner.core.model.ImportResult
@@ -20,6 +21,8 @@ interface RunnerRepository {
     val runner: Flow<Runner>
 
     suspend fun setUnit(unit: DistanceUnit)
+
+    suspend fun setAutoImportRuns(enabled: Boolean)
 }
 
 interface RunRepository {
@@ -48,6 +51,9 @@ interface RecordedRunSource {
 
     /** On-foot recordings that started at or after [since]. */
     suspend fun read(since: Instant): List<RecordedRun>
+
+    /** Supported run-recording apps and whether each is installed on this phone. */
+    fun connectedApps(): List<ConnectedAppStatus> = emptyList()
 }
 
 interface TeamRepository {

@@ -4,7 +4,58 @@ import java.time.Instant
 import java.time.LocalDate
 
 /**
- * An on-foot session another app recorded (Garmin Connect, Strava, Samsung Health, ...),
+ * Recording apps supported through Health Connect, plus [Other] for any other app sharing runs.
+ */
+enum class RunSourceApp(val knownPackages: List<String>) {
+    GoogleHealth(
+        listOf(
+            "com.google.android.apps.fitness",
+            "com.fitbit.FitbitMobile",
+            "com.google.android.apps.healthdata",
+            "com.worldrunner.testsource.googlehealth",
+        ),
+    ),
+    GarminConnect(
+        listOf(
+            "com.garmin.android.apps.connectmobile",
+            "com.worldrunner.testsource.garmin",
+        ),
+    ),
+    Strava(
+        listOf(
+            "com.strava",
+            "com.worldrunner.testsource.strava",
+        ),
+    ),
+    Wahoo(
+        listOf(
+            "com.wahoofitness.fitness",
+            "com.wahoofitness.systm",
+            "com.worldrunner.testsource.wahoo",
+        ),
+    ),
+    Other(emptyList()),
+    ;
+
+    companion object {
+        val supportedSources: List<RunSourceApp> = listOf(GoogleHealth, GarminConnect, Strava, Wahoo)
+
+        fun fromPackage(packageName: String?): RunSourceApp =
+            if (packageName.isNullOrBlank()) Other
+            else supportedSources.firstOrNull { packageName in it.knownPackages } ?: Other
+    }
+}
+
+/** Whether a supported run-recording app is installed on this device. */
+data class ConnectedAppStatus(
+    val app: RunSourceApp,
+    val installedPackage: String? = null,
+) {
+    val isInstalled: Boolean get() = installedPackage != null
+}
+
+/**
+ * An on-foot session another app recorded (Google Health, Garmin Connect, Strava, Wahoo, ...),
  * read from Health Connect. Importing it logs a Run that remembers this recording.
  *
  * @param id the recording's Health Connect id, stable across reads.
@@ -16,6 +67,8 @@ data class RecordedRun(
     val end: Instant,
     val date: LocalDate,
     val distance: Distance,
+    val sourceApp: RunSourceApp = RunSourceApp.Other,
+    val sourcePackage: String? = null,
 ) {
     fun overlaps(other: RecordedRun) = start < other.end && other.start < end
 }

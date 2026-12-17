@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Debug-only visibility for local Health Connect test-source apps. -->
+    <queries>
+        <package android:name="com.worldrunner.testsource.googlehealth" />
+        <package android:name="com.worldrunner.testsource.garmin" />
+        <package android:name="com.worldrunner.testsource.strava" />
+        <package android:name="com.worldrunner.testsource.wahoo" />
+    </queries>
+</manifest>

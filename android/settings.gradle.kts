@@ -27,4 +27,5 @@ include(
     ":feature:teams",
     ":feature:standings",
     ":feature:profile",
+    ":test-health-source",
 )
