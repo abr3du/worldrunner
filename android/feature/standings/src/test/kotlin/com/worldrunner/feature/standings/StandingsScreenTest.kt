@@ -7,6 +7,8 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.geometry.Offset
 import com.worldrunner.core.model.Distance
 import com.worldrunner.core.model.WorldRoute
@@ -158,6 +160,20 @@ class StandingsScreenTest {
             compose.mainClock.advanceTimeBy(1_000)
         }
         compose.onNodeWithText("#1 Harbour Striders").assertIsDisplayed()
+    }
+
+    @Test
+    fun draggingVerticallyOnUnzoomedMapScrollsStandingsList() {
+        showImportedLeague()
+        awaitMap()
+        val map = compose.onNodeWithContentDescription(MAP, substring = true)
+        val topBefore = map.getUnclippedBoundsInRoot().top
+
+        map.performTouchInput { swipeUp() }
+
+        assert(map.getUnclippedBoundsInRoot().top < topBefore) {
+            "Expected Standings list to scroll when swiping up on unzoomed map"
+        }
     }
 
     private companion object {

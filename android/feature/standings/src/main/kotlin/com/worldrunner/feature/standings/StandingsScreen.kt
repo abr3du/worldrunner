@@ -153,6 +153,7 @@ private fun StandingRow(standing: Standing, unit: DistanceUnit, highlighted: Boo
             .background(background)
             .then(if (highlighted) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface) else Modifier)
             .padding(horizontal = 8.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("${standing.rank}", modifier = Modifier.width(32.dp), style = MaterialTheme.typography.titleMedium)

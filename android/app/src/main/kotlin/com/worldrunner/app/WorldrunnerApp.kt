@@ -1,6 +1,7 @@
 package com.worldrunner.app
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Face
@@ -46,18 +47,22 @@ fun WorldrunnerApp() {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val destination = backStackEntry?.destination
+    val activeDestination = destination?.takeIf { dest ->
+        TopLevel.entries.any { tab -> dest.hierarchy.any { it.hasRoute(tab.routeClass) } }
+    } ?: navController.previousBackStackEntry?.destination
 
     Scaffold(
         bottomBar = {
             NavigationBar {
                 TopLevel.entries.forEach { tab ->
+                    val selected = activeDestination?.hierarchy?.any { it.hasRoute(tab.routeClass) } == true
                     NavigationBarItem(
-                        selected = destination?.hierarchy?.any { it.hasRoute(tab.routeClass) } == true,
+                        selected = selected,
                         onClick = {
                             navController.navigate(tab.route) {
-                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                popUpTo(navController.graph.findStartDestination().id) { saveState = !selected }
                                 launchSingleTop = true
-                                restoreState = true
+                                restoreState = !selected
                             }
                         },
                         icon = { Icon(tab.icon, contentDescription = null) },
@@ -67,7 +72,11 @@ fun WorldrunnerApp() {
             }
         },
     ) { padding ->
-        NavHost(navController, startDestination = HomeRoute, modifier = Modifier.padding(padding)) {
+        NavHost(
+            navController,
+            startDestination = HomeRoute,
+            modifier = Modifier.padding(padding).consumeWindowInsets(padding),
+        ) {
             val openTeam: (String) -> Unit = { navController.navigate(TeamDetailRoute(it)) }
             homeScreen(onTeamClick = openTeam)
             teamsScreens(onTeamClick = openTeam, onBack = navController::popBackStack)

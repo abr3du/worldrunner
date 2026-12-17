@@ -1,6 +1,7 @@
 package com.worldrunner.app
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -27,6 +28,7 @@ class AppSmokeTest {
         compose.onNodeWithText("Your teams").assertIsDisplayed()
         compose.onNodeWithText("Trail Mix").performClick()
         compose.onNodeWithText("Sam (you)").assertIsDisplayed()
+        compose.onNodeWithText("Teams").assertIsSelected()
 
         compose.onNodeWithText("Standings").performClick()
         // Standings opens on the imported kmspiel snapshot, which loads off the main thread.
@@ -37,5 +39,15 @@ class AppSmokeTest {
 
         compose.onNodeWithText("Profile").performClick()
         compose.onNodeWithText("Miles").assertIsDisplayed()
+    }
+
+    @Test
+    fun openingTeamFromHomeKeepsHomeSelectedAndRetappingReturnsToHome() {
+        compose.onNodeWithText("Trail Mix").performClick()
+        compose.onNodeWithText("Sam (you)").assertIsDisplayed()
+        compose.onNodeWithText("Home").assertIsSelected()
+
+        compose.onNodeWithText("Home").performClick()
+        compose.onNodeWithContentDescription("Log run").assertIsDisplayed()
     }
 }

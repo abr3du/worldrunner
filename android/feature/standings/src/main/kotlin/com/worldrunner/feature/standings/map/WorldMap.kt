@@ -2,8 +2,13 @@ package com.worldrunner.feature.standings.map
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,7 +53,9 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
@@ -67,6 +74,7 @@ import com.worldrunner.core.model.DistanceUnit
 import com.worldrunner.core.model.Standing
 import com.worldrunner.core.model.WorldRoute
 import com.worldrunner.feature.standings.R
+import kotlin.math.abs
 
 internal sealed interface LandState {
     data object Loading : LandState
@@ -158,8 +166,11 @@ private fun MapCanvas(
     var size by remember { mutableStateOf(IntSize.Zero) }
     val projection = remember(size.width) { Projection(size.width.toFloat().coerceAtLeast(1f)) }
     var camera by remember { mutableStateOf(Camera()) }
-    fun update(next: Camera) {
-        camera = next.clamped(projection, size.width.toFloat(), size.height.toFloat())
+    fun update(next: Camera): Boolean {
+        val clamped = next.clamped(projection, size.width.toFloat(), size.height.toFloat())
+        val changed = clamped != camera
+        camera = clamped
+        return changed
     }
     LaunchedEffect(size) { update(Camera()) }
 
@@ -197,8 +208,10 @@ private fun MapCanvas(
                 .onSizeChanged { size = it }
                 .semantics { contentDescription = description }
                 .pointerInput(projection, size) {
-                    detectTransformGestures { centroid, pan, zoom, _ ->
-                        update(camera.zoomBy(zoom, centroid.x, centroid.y).panBy(pan.x, pan.y))
+                    detectMapTransformGestures { centroid, pan, zoom, pointerCount ->
+                        val changed = update(camera.zoomBy(zoom, centroid.x, centroid.y).panBy(pan.x, pan.y))
+                        // Yield single-finger drags that cannot pan the map (for example at world zoom) to the parent list.
+                        pointerCount > 1 || changed
                     }
                 }
                 .pointerInput(projection, size) {
@@ -357,4 +370,48 @@ private fun DrawScope.drawCentredText(
 ) {
     val layout = measurer.measure(text, style)
     drawText(layout, topLeft = Offset(center.x - layout.size.width / 2f, center.y - layout.size.height / 2f))
+}
+
+/**
+ * Like Compose's `detectTransformGestures`, but only consumes pointer changes when [onTransform] reports that it
+ * handled the gesture, allowing unzoomed vertical drags to scroll the enclosing list.
+ */
+private suspend fun PointerInputScope.detectMapTransformGestures(
+    onTransform: (centroid: Offset, pan: Offset, zoom: Float, pointerCount: Int) -> Boolean,
+) {
+    awaitEachGesture {
+        var zoom = 1f
+        var pan = Offset.Zero
+        var pastTouchSlop = false
+        val touchSlop = viewConfiguration.touchSlop
+
+        awaitFirstDown(requireUnconsumed = false)
+        do {
+            val event = awaitPointerEvent()
+            val canceled = event.changes.any { it.isConsumed }
+            if (!canceled) {
+                val zoomChange = event.calculateZoom()
+                val panChange = event.calculatePan()
+                val pointerCount = event.changes.count { it.pressed }
+
+                if (!pastTouchSlop) {
+                    zoom *= zoomChange
+                    pan += panChange
+                    val centroidSize = event.calculateCentroidSize(useCurrent = false)
+                    val zoomMotion = abs(1 - zoom) * centroidSize
+                    val panMotion = pan.getDistance()
+                    if (zoomMotion > touchSlop || panMotion > touchSlop) {
+                        pastTouchSlop = true
+                    }
+                }
+
+                if (pastTouchSlop && (zoomChange != 1f || panChange != Offset.Zero)) {
+                    val centroid = event.calculateCentroid(useCurrent = false)
+                    if (onTransform(centroid, panChange, zoomChange, pointerCount)) {
+                        event.changes.forEach { if (it.positionChanged()) it.consume() }
+                    }
+                }
+            }
+        } while (!canceled && event.changes.any { it.pressed })
+    }
 }
