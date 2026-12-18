@@ -35,7 +35,7 @@ Profiles, training diaries, races, forums, chat, and similar kmspiel features ar
 - Minimum Android version is API 26 (Android 8.0).
 - Runs are entered manually or imported from Health Connect ([ADR 0004](./adr/0004-import-runs-from-health-connect.md)).
 - The server is authoritative for Seasons, Weeks, Week close, Memberships, totals, Standings, and conflict resolution.
-- Rule values are server configuration, not app constants. Current values: Team size cap 10; 3 Memberships per Season; Joining cutoff at the end of Week 4; Run limits of 100 km per Run and 150 km per day; 10 Teams per League; 2 promoted and 2 relegated per League.
+- Rule values are server configuration, not app constants. Current values: Team size cap 500 (supporting full running clubs; see [ADR 0005](./adr/0005-large-club-teams-and-csv-export.md)); 3 Memberships per Season; Joining cutoff at the end of Week 4; Run limits of 100 km per Run and 150 km per day; 10 Teams per League; 2 promoted and 2 relegated per League.
 
 ## 4. Decision summary
 
@@ -55,6 +55,7 @@ Decisions in this document use `AD-n` IDs. Standalone records in `docs/adr/` use
 | [0002](./adr/0002-cloudflare-workers-d1-backend.md) | Backend on Cloudflare Workers with D1 | Accepted |
 | [0003](./adr/0003-kmspiel-standings-prototype.md) | Test app shows a snapshot of real kmspiel league standings | Accepted |
 | [0004](./adr/0004-import-runs-from-health-connect.md) | Import Runs from Health Connect, not Strava or Garmin APIs | Accepted |
+| [0005](./adr/0005-large-club-teams-and-csv-export.md) | Large running clubs, CSV totals export, and web companion | Accepted |
 
 ## 5. Architecture
 

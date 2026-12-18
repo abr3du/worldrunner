@@ -43,5 +43,7 @@ class TeamsScreensTest {
 
         compose.onNodeWithText("Robin").assertIsDisplayed()
         compose.onNodeWithText("Sam (you)").assertIsDisplayed()
+        compose.onNodeWithText("Export CSV").assertIsDisplayed()
+        compose.onNodeWithText("Invite code: TRMX-7K3M2P").assertIsDisplayed()
     }
 }

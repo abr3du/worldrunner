@@ -140,6 +140,12 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    fun deleteRun(runId: String) {
+        viewModelScope.launch {
+            runRepository.deleteRun(runId)
+        }
+    }
+
     /** Imports the Runs other apps recorded in the Weeks still open, asking for permission first if needed. */
     fun importRuns() {
         if (import.value.busy) return

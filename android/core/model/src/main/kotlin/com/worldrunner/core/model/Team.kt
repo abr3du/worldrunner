@@ -9,11 +9,12 @@ data class Team(
     val isMine: Boolean,
 )
 
-/** A teammate's Weekly total, visible to members of the same Team only. */
+/** A teammate's Weekly and Season totals, visible to members of the same Team only. */
 data class TeammateTotal(
     val displayName: String,
     val weeklyTotal: Distance,
     val isMe: Boolean,
+    val seasonTotal: Distance = weeklyTotal,
 )
 
 data class TeamDetail(
@@ -21,6 +22,10 @@ data class TeamDetail(
     val leagueName: String,
     val standing: Standing,
     val roster: List<TeammateTotal>,
+    val inviteCode: String = "",
+    val isCaptain: Boolean = false,
+    val memberCount: Int = roster.size,
+    val maxMembers: Int = 500,
 )
 
 enum class Zone { Promotion, Safe, Relegation }

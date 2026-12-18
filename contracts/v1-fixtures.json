@@ -1,0 +1,105 @@
+{
+  "meResponse": {
+    "runner": {
+      "id": "acc-1",
+      "displayName": "Alex",
+      "unit": "km",
+      "email": "alex@club.example"
+    },
+    "serverTime": "2026-10-07T12:00:00.000Z",
+    "currentWeek": {
+      "monday": "2026-10-05",
+      "sunday": "2026-10-11",
+      "isoLabel": "2026-W41",
+      "numberInSeason": 15,
+      "seasonKey": "2026-H2",
+      "seasonLabel": "Autumn 2026",
+      "closesAt": "2026-10-13T23:59:00.000Z"
+    }
+  },
+  "runsResponse": {
+    "runs": [
+      {
+        "id": "run-1",
+        "idempotencyKey": "idem-1",
+        "date": "2026-10-07",
+        "weekMonday": "2026-10-05",
+        "metres": 10500,
+        "status": "Confirmed",
+        "recording": {
+          "id": "hc-rec-1",
+          "start": "2026-10-07T06:00:00Z",
+          "end": "2026-10-07T06:52:00Z",
+          "sourceApp": "Garmin Connect"
+        }
+      }
+    ]
+  },
+  "teamsResponse": {
+    "teams": [
+      {
+        "team": {
+          "id": "team-1",
+          "name": "LG Albatros Kiel",
+          "isMine": true
+        },
+        "leagueName": "Tier 1 · League A",
+        "standing": {
+          "rank": 1,
+          "team": {
+            "id": "team-1",
+            "name": "LG Albatros Kiel",
+            "isMine": true
+          },
+          "totalMetres": 420500,
+          "activeRunners": 120,
+          "zone": "Safe"
+        },
+        "inviteCode": "LGAL-7K3M2P",
+        "isCaptain": true,
+        "memberCount": 120,
+        "maxMembers": 500,
+        "roster": [
+          {
+            "displayName": "Alex",
+            "weeklyMetres": 42000,
+            "seasonMetres": 310000,
+            "isMe": true
+          }
+        ]
+      }
+    ]
+  },
+  "leagueViewResponse": {
+    "league": {
+      "id": "league-1",
+      "name": "Tier 1 · League A",
+      "tier": 1,
+      "standings": [
+        {
+          "rank": 1,
+          "team": {
+            "id": "team-1",
+            "name": "LG Albatros Kiel",
+            "isMine": true
+          },
+          "totalMetres": 420500,
+          "activeRunners": 120,
+          "zone": "Safe"
+        }
+      ]
+    },
+    "routeProgress": {
+      "travelledMetres": 420500,
+      "routeLengthMetres": 36083686,
+      "nextPlace": "Madrid"
+    }
+  },
+  "errorResponse": {
+    "error": {
+      "code": "OVER_RUN_LIMIT",
+      "message": "Run exceeds the maximum distance for a single Run.",
+      "limitMetres": 100000
+    }
+  }
+}

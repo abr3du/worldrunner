@@ -6,7 +6,7 @@ import java.time.LocalDate
 /**
  * Recording apps supported through Health Connect, plus [Other] for any other app sharing runs.
  */
-enum class RunSourceApp(val knownPackages: List<String>) {
+enum class RunSourceApp(val knownPackages: List<String>, val wireLabel: String) {
     GoogleHealth(
         listOf(
             "com.google.android.apps.fitness",
@@ -14,18 +14,21 @@ enum class RunSourceApp(val knownPackages: List<String>) {
             "com.google.android.apps.healthdata",
             "com.worldrunner.testsource.googlehealth",
         ),
+        "Google Health",
     ),
     GarminConnect(
         listOf(
             "com.garmin.android.apps.connectmobile",
             "com.worldrunner.testsource.garmin",
         ),
+        "Garmin Connect",
     ),
     Strava(
         listOf(
             "com.strava",
             "com.worldrunner.testsource.strava",
         ),
+        "Strava",
     ),
     Wahoo(
         listOf(
@@ -33,8 +36,9 @@ enum class RunSourceApp(val knownPackages: List<String>) {
             "com.wahoofitness.systm",
             "com.worldrunner.testsource.wahoo",
         ),
+        "Wahoo",
     ),
-    Other(emptyList()),
+    Other(emptyList(), "Health Connect"),
     ;
 
     companion object {
@@ -43,6 +47,12 @@ enum class RunSourceApp(val knownPackages: List<String>) {
         fun fromPackage(packageName: String?): RunSourceApp =
             if (packageName.isNullOrBlank()) Other
             else supportedSources.firstOrNull { packageName in it.knownPackages } ?: Other
+
+        fun fromWireLabel(label: String?): RunSourceApp {
+            if (label.isNullOrBlank()) return Other
+            return entries.firstOrNull { it.wireLabel.equals(label, ignoreCase = true) || it.name.equals(label, ignoreCase = true) }
+                ?: fromPackage(label)
+        }
     }
 }
 

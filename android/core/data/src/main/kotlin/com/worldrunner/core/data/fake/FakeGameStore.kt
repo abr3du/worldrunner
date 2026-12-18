@@ -49,6 +49,28 @@ class FakeGameStore(
 
     fun setAutoImportRuns(enabled: Boolean) = _runner.update { it.copy(autoImportRuns = enabled) }
 
+    fun setDisplayName(name: String) {
+        val clean = name.trim()
+        if (clean.isNotEmpty()) _runner.update { it.copy(displayName = clean) }
+    }
+
+    fun editRun(runId: String, date: LocalDate, distance: Distance): RunValidation {
+        val existing = _runs.value.firstOrNull { it.id == runId } ?: return RunValidation.WeekClosed
+        if (!existing.week.isOpenAt(clock.instant())) return RunValidation.WeekClosed
+        val sameDayOther = _runs.value.filter { it.id != runId && it.date == date }.map { it.distance }.sum()
+        val result = validateRun(distance, date, LocalDate.now(clock), clock.instant(), sameDayOther)
+        if (result != RunValidation.Valid) return result
+        _runs.update { list -> list.map { if (it.id == runId) it.copy(date = date, distance = distance, status = SyncStatus.Confirmed) else it } }
+        return result
+    }
+
+    fun deleteRun(runId: String): Boolean {
+        val existing = _runs.value.firstOrNull { it.id == runId } ?: return false
+        if (!existing.week.isOpenAt(clock.instant())) return false
+        _runs.update { list -> list.filterNot { it.id == runId } }
+        return true
+    }
+
     fun logRun(date: LocalDate, distance: Distance, recording: RecordedRun? = null): RunValidation {
         val sameDay = _runs.value.filter { it.date == date }.map { it.distance }.sum()
         val result = validateRun(distance, date, LocalDate.now(clock), clock.instant(), sameDay)
@@ -99,14 +121,29 @@ class FakeGameStore(
         return League(seed.id, seed.name, seed.tier, standings)
     }
 
-    fun teamDetail(runs: List<Run>, teamId: String): TeamDetail? {
+    fun teamDetail(runs: List<Run>, teamId: String): TeamDetail? =
+        teamDetailFor(runs, teamId, _runner.value.displayName)
+
+    fun teamDetailFor(runs: List<Run>, teamId: String, myDisplayName: String): TeamDetail? {
         val league = league(runs, teamId) ?: return null
         val standing = league.standings.first { it.team.id == teamId }
         val week = currentWeek()
         val myWeekly = runs.filter { it.status == SyncStatus.Confirmed && it.week == week }.map { it.distance }.sum()
-        val roster = teammates.getValue(teamId).map { (name, km) -> TeammateTotal(name, Distance.kilometres(km), isMe = false) } +
-            TeammateTotal(_runner.value.displayName, myWeekly, isMe = true)
-        return TeamDetail(standing.team, league.name, standing, roster.sortedByDescending { it.weeklyTotal })
+        val mySeason = runs.filter { it.status == SyncStatus.Confirmed && it.week.season == week.season }.map { it.distance }.sum()
+        val roster = teammates.getValue(teamId).map { (name, km) ->
+            TeammateTotal(name, Distance.kilometres(km), isMe = false, seasonTotal = Distance.kilometres(km * 6.0))
+        } + TeammateTotal(myDisplayName, myWeekly, isMe = true, seasonTotal = mySeason)
+        val sortedRoster = roster.sortedByDescending { it.weeklyTotal }
+        return TeamDetail(
+            team = standing.team,
+            leagueName = league.name,
+            standing = standing,
+            roster = sortedRoster,
+            inviteCode = if (teamId == "trail-mix") "TRMX-7K3M2P" else "LNCH-4P9Q2W",
+            isCaptain = teamId == "trail-mix",
+            memberCount = sortedRoster.size,
+            maxMembers = 500,
+        )
     }
 
     fun routeProgress(travelled: Distance): RouteProgress =

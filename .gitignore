@@ -5,3 +5,7 @@ signing.env
 
 # IDE state.
 .idea/
+
+# Backend build and dependencies.
+backend/node_modules/
+backend/.wrangler/

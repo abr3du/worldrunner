@@ -3,6 +3,7 @@ package com.worldrunner.core.data.health
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.HealthConnectFeatures
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
@@ -41,8 +42,24 @@ class HealthConnectRunSource @Inject constructor(
         HealthPermission.getReadPermission(DistanceRecord::class),
     )
 
+    override val backgroundPermissions = requiredPermissions + HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
+
     override suspend fun hasPermissions() =
         client.permissionController.getGrantedPermissions().containsAll(requiredPermissions)
+
+    override suspend fun hasBackgroundPermissions(): Boolean {
+        val granted = client.permissionController.getGrantedPermissions()
+        if (!granted.containsAll(requiredPermissions)) return false
+        val featureAvailable = runCatching {
+            client.features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND) ==
+                HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
+        }.getOrDefault(false)
+        return if (featureAvailable) {
+            granted.contains(HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND)
+        } else {
+            false
+        }
+    }
 
     override suspend fun read(since: Instant): List<RecordedRun> =
         readSessions(since).filter { it.exerciseType in ON_FOOT }.map { session ->
@@ -124,13 +141,31 @@ class HealthConnectRunSource @Inject constructor(
         return Distance(totalMetres.roundToLong())
     }
 
-    private companion object {
+    internal companion object {
         /** Running or walking, including treadmill: what counts as a Run. Hiking is walking. */
-        val ON_FOOT = setOf(
+        private val ON_FOOT = setOf(
             ExerciseSessionRecord.EXERCISE_TYPE_RUNNING,
             ExerciseSessionRecord.EXERCISE_TYPE_RUNNING_TREADMILL,
             ExerciseSessionRecord.EXERCISE_TYPE_WALKING,
             ExerciseSessionRecord.EXERCISE_TYPE_HIKING,
         )
+
+        /** Maps Health Connect package names to human-readable source app names. */
+        internal fun sourceAppLabel(packageName: String): String = when {
+            packageName.contains("garmin", ignoreCase = true) -> "Garmin Connect"
+            packageName.contains("strava", ignoreCase = true) -> "Strava"
+            packageName.contains("wahoo", ignoreCase = true) -> "Wahoo"
+            packageName.contains("shealth", ignoreCase = true) -> "Samsung Health"
+            packageName.contains("apps.fitness", ignoreCase = true) -> "Google Fit"
+            packageName.contains("polar", ignoreCase = true) -> "Polar Flow"
+            packageName.contains("coros", ignoreCase = true) -> "COROS"
+            packageName.contains("suunto", ignoreCase = true) -> "Suunto"
+            packageName.contains("nike", ignoreCase = true) -> "Nike Run Club"
+            packageName.contains("runtastic", ignoreCase = true) -> "Adidas Running"
+            packageName.contains("fitbit", ignoreCase = true) -> "Fitbit"
+            packageName.contains("komoot", ignoreCase = true) -> "komoot"
+            packageName.contains("alltrails", ignoreCase = true) -> "AllTrails"
+            else -> packageName.substringAfterLast('.').replaceFirstChar { it.uppercaseChar() }.ifBlank { "Health Connect" }
+        }
     }
 }

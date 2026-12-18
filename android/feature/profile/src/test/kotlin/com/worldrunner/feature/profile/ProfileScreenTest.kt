@@ -9,6 +9,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import com.worldrunner.core.data.RecordedRunAvailability
 import com.worldrunner.core.data.RecordedRunSource
+import com.worldrunner.core.data.fake.FakeAuthRepository
 import com.worldrunner.core.data.fake.FakeGameStore
 import com.worldrunner.core.data.fake.FakeRunRepository
 import com.worldrunner.core.data.fake.FakeRunnerRepository
@@ -43,6 +44,7 @@ class ProfileScreenTest {
     private fun createViewModel(source: RecordedRunSource = FakeProfileRunSource()) = ProfileViewModel(
         runnerRepository = FakeRunnerRepository(store),
         runRepository = FakeRunRepository(store),
+        authRepository = FakeAuthRepository(),
         recordedRuns = source,
         clock = clock,
     )

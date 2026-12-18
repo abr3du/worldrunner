@@ -5,4 +5,24 @@
     <string name="weekly_totals">This week</string>
     <string name="you">%1$s (you)</string>
     <string name="back">Back</string>
+    <string name="create_team">Create team</string>
+    <string name="join_team">Join with code</string>
+    <string name="team_name_label">Team or club name</string>
+    <string name="invite_code_label">Invite code</string>
+    <string name="invite_code_value">Invite code: %1$s</string>
+    <string name="share_invite">Share invite</string>
+    <string name="share_invite_message">Join %1$s on Worldrunner with invite code %2$s</string>
+    <string name="rotate_invite">New code</string>
+    <string name="export_csv">Export CSV</string>
+    <string name="exporting_csv">Preparing CSV…</string>
+    <string name="csv_saved">Saved %1$s</string>
+    <string name="csv_export_failed">Could not export CSV: %1$s</string>
+    <plurals name="members_count">
+        <item quantity="one">%1$d / %2$d runner</item>
+        <item quantity="other">%1$d / %2$d runners</item>
+    </plurals>
+    <string name="season_sub">%1$s this season</string>
+    <string name="cancel">Cancel</string>
+    <string name="confirm">Confirm</string>
+    <string name="no_teams_yet">Create a team for your club or join one with an invite code.</string>
 </resources>

@@ -19,10 +19,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -36,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
@@ -84,6 +87,7 @@ fun HomeRoute(onTeamClick: (String) -> Unit, viewModel: HomeViewModel = hiltView
         current,
         onLogRunClick = viewModel::openLogRun,
         onImportClick = viewModel::importRuns,
+        onDeleteRun = viewModel::deleteRun,
         onTeamClick = onTeamClick,
         snackbar = snackbar,
     )
@@ -105,6 +109,7 @@ fun HomeScreen(
     onLogRunClick: () -> Unit,
     onImportClick: () -> Unit,
     onTeamClick: (String) -> Unit,
+    onDeleteRun: (String) -> Unit = {},
     snackbar: SnackbarHostState = remember { SnackbarHostState() },
 ) {
     Scaffold(
@@ -136,7 +141,7 @@ fun HomeScreen(
             if (state.runs.isEmpty()) {
                 item { Text(stringResource(R.string.no_runs_yet), style = MaterialTheme.typography.bodyMedium) }
             }
-            items(state.runs, key = { it.id }) { RunRow(it, state) }
+            items(state.runs, key = { it.id }) { RunRow(it, state, onDelete = { onDeleteRun(it.id) }) }
         }
     }
 }
@@ -236,9 +241,13 @@ private fun TeamImpactRow(detail: TeamDetail, state: HomeUiState, onTeamClick: (
 }
 
 @Composable
-private fun RunRow(run: Run, state: HomeUiState) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Column {
+private fun RunRow(run: Run, state: HomeUiState, onDelete: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
             Text(run.distance.format(state.unit), style = MaterialTheme.typography.titleMedium)
             Text(
                 run.date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL)),
@@ -252,7 +261,12 @@ private fun RunRow(run: Run, state: HomeUiState) {
                 )
             }
         }
-        Box { SyncStatusLabel(run.status) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box { SyncStatusLabel(run.status) }
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete_run))
+            }
+        }
     }
 }
 

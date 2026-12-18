@@ -1,0 +1,19 @@
+name = "worldrunner-api"
+main = "src/index.ts"
+compatibility_date = "2025-04-01"
+
+[vars]
+TEAM_SIZE_CAP = "500"
+MAX_MEMBERSHIPS_PER_SEASON = "3"
+# Set to "true" only for local dev / private testing when RESEND_API_KEY is not configured.
+DEV_AUTH_ECHO = "false"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "worldrunner"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[triggers]
+# Runs every Wednesday at 00:05 UTC (just after Tuesday 23:59 UTC Week close)
+crons = ["5 0 * * 3"]

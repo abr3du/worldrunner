@@ -19,12 +19,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -37,7 +39,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -56,10 +60,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
+import com.worldrunner.core.data.AuthRepository
 import com.worldrunner.core.data.RecordedRunAvailability
 import com.worldrunner.core.data.RecordedRunSource
 import com.worldrunner.core.data.RunRepository
 import com.worldrunner.core.data.RunnerRepository
+import com.worldrunner.core.model.AuthSession
 import com.worldrunner.core.model.ConnectedAppStatus
 import com.worldrunner.core.model.DistanceUnit
 import com.worldrunner.core.model.ImportResult
@@ -89,43 +95,59 @@ fun NavGraphBuilder.profileScreen() {
 
 enum class HealthConnectionState { Connected, PermissionNeeded, UpdateRequired, Unavailable }
 
-sealed interface ProfileImportMessage {
-    data class Done(val result: ImportResult) : ProfileImportMessage
-    data object PermissionDenied : ProfileImportMessage
-    data object Failed : ProfileImportMessage
+sealed interface ProfileMessage {
+    data class ImportDone(val result: ImportResult) : ProfileMessage
+    data object PermissionDenied : ProfileMessage
+    data object ImportFailed : ProfileMessage
+    data object CodeSent : ProfileMessage
+    data object SyncDone : ProfileMessage
+    data class Text(val value: String) : ProfileMessage
 }
 
 data class ProfileUiState(
     val runner: Runner,
+    val session: AuthSession,
     val connection: HealthConnectionState,
     val connectedApps: List<ConnectedAppStatus>,
+    val awaitingCode: Boolean = false,
+    val devCode: String? = null,
     val busy: Boolean = false,
     val permissionRequest: Set<String>? = null,
-    val message: ProfileImportMessage? = null,
+    val message: ProfileMessage? = null,
 )
 
-private data class ConnectionSnapshot(
+private data class ProfileActionSnapshot(
     val connection: HealthConnectionState = HealthConnectionState.Unavailable,
     val connectedApps: List<ConnectedAppStatus> = emptyList(),
+    val awaitingCode: Boolean = false,
+    val devCode: String? = null,
     val busy: Boolean = false,
     val permissionRequest: Set<String>? = null,
-    val message: ProfileImportMessage? = null,
+    val message: ProfileMessage? = null,
 )
 
 @HiltViewModel
 class ProfileViewModel @Inject constructor(
     private val runnerRepository: RunnerRepository,
     private val runRepository: RunRepository,
+    private val authRepository: AuthRepository,
     private val recordedRuns: RecordedRunSource,
     private val clock: Clock,
 ) : ViewModel() {
-    private val snapshot = MutableStateFlow(ConnectionSnapshot())
+    private val snapshot = MutableStateFlow(ProfileActionSnapshot())
 
-    val uiState: StateFlow<ProfileUiState?> = combine(runnerRepository.runner, snapshot) { runner, status ->
+    val uiState: StateFlow<ProfileUiState?> = combine(
+        runnerRepository.runner,
+        authRepository.session,
+        snapshot,
+    ) { runner, session, status ->
         ProfileUiState(
             runner = runner,
+            session = session,
             connection = status.connection,
             connectedApps = status.connectedApps,
+            awaitingCode = status.awaitingCode && !session.isSignedIn,
+            devCode = status.devCode,
             busy = status.busy,
             permissionRequest = status.permissionRequest,
             message = status.message,
@@ -140,8 +162,20 @@ class ProfileViewModel @Inject constructor(
         viewModelScope.launch { runnerRepository.setUnit(unit) }
     }
 
+    fun setDisplayName(name: String) {
+        viewModelScope.launch { runnerRepository.setDisplayName(name) }
+    }
+
     fun setAutoImportRuns(enabled: Boolean) {
-        viewModelScope.launch { runnerRepository.setAutoImportRuns(enabled) }
+        viewModelScope.launch {
+            runnerRepository.setAutoImportRuns(enabled)
+            if (enabled && recordedRuns.availability() == RecordedRunAvailability.Available) {
+                val hasBg = runCatching { recordedRuns.hasBackgroundPermissions() }.getOrDefault(false)
+                if (!hasBg && !runCatching { recordedRuns.hasPermissions() }.getOrDefault(false)) {
+                    snapshot.update { it.copy(permissionRequest = recordedRuns.backgroundPermissions) }
+                }
+            }
+        }
     }
 
     fun refreshConnections() {
@@ -198,9 +232,80 @@ class ProfileViewModel @Inject constructor(
             snapshot.update {
                 it.copy(
                     connection = HealthConnectionState.PermissionNeeded,
-                    message = ProfileImportMessage.PermissionDenied,
+                    message = ProfileMessage.PermissionDenied,
                 )
             }
+        }
+    }
+
+    fun requestCode(serverUrl: String, email: String, displayName: String) {
+        viewModelScope.launch {
+            snapshot.update { it.copy(busy = true, message = null, devCode = null) }
+            authRepository.requestSignInCode(serverUrl, email, displayName)
+                .onSuccess { res ->
+                    snapshot.update {
+                        it.copy(
+                            busy = false,
+                            awaitingCode = true,
+                            devCode = res.devCode,
+                            message = if (res.devCode == null) ProfileMessage.CodeSent else null,
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    snapshot.update {
+                        it.copy(busy = false, message = ProfileMessage.Text(err.message ?: "Could not request code."))
+                    }
+                }
+        }
+    }
+
+    fun verifyCode(serverUrl: String, email: String, code: String) {
+        viewModelScope.launch {
+            snapshot.update { it.copy(busy = true, message = null) }
+            authRepository.verifySignInCode(serverUrl, email, code)
+                .onSuccess {
+                    snapshot.update { it.copy(busy = false, awaitingCode = false, devCode = null) }
+                }
+                .onFailure { err ->
+                    snapshot.update {
+                        it.copy(busy = false, message = ProfileMessage.Text(err.message ?: "Sign-in failed."))
+                    }
+                }
+        }
+    }
+
+    fun syncNow() {
+        viewModelScope.launch {
+            snapshot.update { it.copy(busy = true, message = null) }
+            authRepository.syncNow()
+                .onSuccess { snapshot.update { it.copy(busy = false, message = ProfileMessage.SyncDone) } }
+                .onFailure { err ->
+                    snapshot.update {
+                        it.copy(busy = false, message = ProfileMessage.Text(err.message ?: "Sync failed."))
+                    }
+                }
+        }
+    }
+
+    fun signOut() {
+        viewModelScope.launch {
+            snapshot.update { it.copy(busy = true) }
+            authRepository.signOut()
+            snapshot.update { it.copy(busy = false, awaitingCode = false, devCode = null) }
+        }
+    }
+
+    fun deleteAccount() {
+        viewModelScope.launch {
+            snapshot.update { it.copy(busy = true) }
+            authRepository.deleteAccount()
+                .onSuccess { snapshot.update { it.copy(busy = false, awaitingCode = false, devCode = null) } }
+                .onFailure { err ->
+                    snapshot.update {
+                        it.copy(busy = false, message = ProfileMessage.Text(err.message ?: "Delete failed."))
+                    }
+                }
         }
     }
 
@@ -212,11 +317,11 @@ class ProfileViewModel @Inject constructor(
         val earliest = if (previous.isOpenAt(clock.instant())) previous.monday else week.monday
         val since = earliest.atStartOfDay(clock.zone).toInstant()
         val message = try {
-            ProfileImportMessage.Done(runRepository.importRuns(recordedRuns.read(since)))
+            ProfileMessage.ImportDone(runRepository.importRuns(recordedRuns.read(since)))
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            ProfileImportMessage.Failed
+            ProfileMessage.ImportFailed
         }
         snapshot.update {
             it.copy(
@@ -252,8 +357,14 @@ fun ProfileRoute(viewModel: ProfileViewModel = hiltViewModel()) {
     ProfileScreen(
         state = current,
         onUnitSelected = viewModel::setUnit,
+        onDisplayNameSave = viewModel::setDisplayName,
         onAutoImportChange = viewModel::setAutoImportRuns,
         onConnectOrImport = viewModel::connectOrImport,
+        onRequestCode = viewModel::requestCode,
+        onVerifyCode = viewModel::verifyCode,
+        onSyncNow = viewModel::syncNow,
+        onSignOut = viewModel::signOut,
+        onDeleteAccount = viewModel::deleteAccount,
         snackbar = snackbar,
     )
 }
@@ -262,11 +373,23 @@ fun ProfileRoute(viewModel: ProfileViewModel = hiltViewModel()) {
 fun ProfileScreen(
     state: ProfileUiState,
     onUnitSelected: (DistanceUnit) -> Unit,
+    onDisplayNameSave: (String) -> Unit,
     onAutoImportChange: (Boolean) -> Unit,
     onConnectOrImport: () -> Unit,
+    onRequestCode: (serverUrl: String, email: String, displayName: String) -> Unit,
+    onVerifyCode: (serverUrl: String, email: String, code: String) -> Unit,
+    onSyncNow: () -> Unit,
+    onSignOut: () -> Unit,
+    onDeleteAccount: () -> Unit,
     snackbar: SnackbarHostState = remember { SnackbarHostState() },
 ) {
     val context = LocalContext.current
+    var nameInput by remember(state.runner.displayName) { mutableStateOf(state.runner.displayName) }
+    var serverUrl by remember(state.session.serverUrl) { mutableStateOf(state.session.serverUrl) }
+    var email by remember { mutableStateOf(state.session.email.orEmpty()) }
+    var code by remember(state.devCode) { mutableStateOf(state.devCode.orEmpty()) }
+    var confirmDelete by remember { mutableStateOf(false) }
+
     Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
@@ -279,6 +402,23 @@ fun ProfileScreen(
                     style = MaterialTheme.typography.headlineSmall,
                     modifier = Modifier.semantics { heading() },
                 )
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = { nameInput = it },
+                        label = { Text(stringResource(R.string.display_name)) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(
+                        onClick = { onDisplayNameSave(nameInput) },
+                        enabled = nameInput.trim().isNotEmpty() && nameInput.trim() != state.runner.displayName,
+                    ) {
+                        Text(stringResource(R.string.save))
+                    }
+                }
             }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -329,6 +469,155 @@ fun ProfileScreen(
                         }
                     },
                 )
+            }
+            item {
+                ClubSyncCard(
+                    state = state,
+                    serverUrl = serverUrl,
+                    onServerUrlChange = { serverUrl = it },
+                    email = email,
+                    onEmailChange = { email = it },
+                    code = code,
+                    onCodeChange = { code = it },
+                    displayName = nameInput,
+                    onRequestCode = { onRequestCode(serverUrl, email, nameInput) },
+                    onVerifyCode = { onVerifyCode(serverUrl, email, code) },
+                    onSyncNow = onSyncNow,
+                    onSignOut = onSignOut,
+                    onDeleteClick = { confirmDelete = true },
+                )
+            }
+        }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(stringResource(R.string.delete_account_confirm_title)) },
+            text = { Text(stringResource(R.string.delete_account_confirm_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDelete = false
+                        onDeleteAccount()
+                    },
+                ) {
+                    Text(stringResource(R.string.delete_account), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ClubSyncCard(
+    state: ProfileUiState,
+    serverUrl: String,
+    onServerUrlChange: (String) -> Unit,
+    email: String,
+    onEmailChange: (String) -> Unit,
+    code: String,
+    onCodeChange: (String) -> Unit,
+    displayName: String,
+    onRequestCode: () -> Unit,
+    onVerifyCode: () -> Unit,
+    onSyncNow: () -> Unit,
+    onSignOut: () -> Unit,
+    onDeleteClick: () -> Unit,
+) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                stringResource(R.string.club_sync_heading),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
+            if (state.session.isSignedIn) {
+                Text(
+                    stringResource(R.string.signed_in_as, state.session.email.orEmpty()),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    stringResource(R.string.connected_server, state.session.serverUrl),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                state.session.syncError?.let { err ->
+                    Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onSyncNow,
+                        enabled = !state.busy,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(stringResource(R.string.sync_now))
+                    }
+                    OutlinedButton(
+                        onClick = onSignOut,
+                        enabled = !state.busy,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(stringResource(R.string.sign_out))
+                    }
+                }
+                TextButton(onClick = onDeleteClick, enabled = !state.busy) {
+                    Text(stringResource(R.string.delete_account), color = MaterialTheme.colorScheme.error)
+                }
+            } else {
+                Text(
+                    stringResource(R.string.club_sync_offline_note),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedTextField(
+                    value = serverUrl,
+                    onValueChange = onServerUrlChange,
+                    label = { Text(stringResource(R.string.server_url)) },
+                    placeholder = { Text(stringResource(R.string.server_url_placeholder)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = onEmailChange,
+                    label = { Text(stringResource(R.string.email)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (!state.awaitingCode) {
+                    Button(
+                        onClick = onRequestCode,
+                        enabled = !state.busy && serverUrl.isNotBlank() && email.contains("@") && displayName.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.send_code))
+                    }
+                } else {
+                    state.devCode?.let { dc ->
+                        Text(
+                            stringResource(R.string.dev_code_hint, dc),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    OutlinedTextField(
+                        value = code,
+                        onValueChange = onCodeChange,
+                        label = { Text(stringResource(R.string.sign_in_code)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        onClick = onVerifyCode,
+                        enabled = !state.busy && code.trim().length >= 6,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.sign_in))
+                    }
+                }
             }
         }
     }
@@ -488,7 +777,7 @@ private fun sourceSetupHint(app: RunSourceApp): String = stringResource(
 
 @Composable
 private fun ProfileMessageEffect(
-    message: ProfileImportMessage?,
+    message: ProfileMessage?,
     snackbar: SnackbarHostState,
     onShown: () -> Unit,
 ) {
@@ -496,9 +785,12 @@ private fun ProfileMessageEffect(
     LaunchedEffect(message) {
         message ?: return@LaunchedEffect
         val text = when (message) {
-            is ProfileImportMessage.Done -> importResultText(resources, message.result)
-            ProfileImportMessage.PermissionDenied -> resources.getString(R.string.import_permission_denied)
-            ProfileImportMessage.Failed -> resources.getString(R.string.import_failed)
+            is ProfileMessage.ImportDone -> importResultText(resources, message.result)
+            ProfileMessage.PermissionDenied -> resources.getString(R.string.import_permission_denied)
+            ProfileMessage.ImportFailed -> resources.getString(R.string.import_failed)
+            ProfileMessage.CodeSent -> resources.getString(R.string.code_sent)
+            ProfileMessage.SyncDone -> resources.getString(R.string.sync_done)
+            is ProfileMessage.Text -> message.value
         }
         snackbar.showSnackbar(text)
         onShown()
