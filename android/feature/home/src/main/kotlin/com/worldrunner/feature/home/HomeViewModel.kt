@@ -128,12 +128,12 @@ class HomeViewModel @Inject constructor(
     fun saveRun() {
         val form = logRun.value ?: return
         val value = form.distanceText.replace(',', '.').toDoubleOrNull()
-        if (value == null) {
+        if (value == null || !value.isFinite()) {
             logRun.update { it?.copy(invalidNumber = true) }
             return
         }
         viewModelScope.launch {
-            when (val result = runRepository.logRun(form.date, Distance.of(value, unit))) {
+            when (val result = runRepository.logRun(form.date, Distance.of(value.coerceAtLeast(0.0), unit))) {
                 RunValidation.Valid -> logRun.value = null
                 else -> logRun.update { it?.copy(error = result) }
             }

@@ -110,7 +110,7 @@ export function renderWebCompanionHtml(): string {
     .muted { color: var(--muted); font-size: 0.88rem; }
     .status { padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); display: none; }
     .status.error { background: #fdecec; color: var(--danger); }
-    .hidden { display: none; }
+    .hidden { display: none !important; }
   </style>
 </head>
 <body>
@@ -240,6 +240,23 @@ export function renderWebCompanionHtml(): string {
       el.style.display = msg ? "block" : "none";
     }
 
+    /** Names come from other people, so escape them before building HTML. */
+    function esc(value) {
+      return String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+    }
+
+    /** The YYYY-MM-DD day in the Runner's own timezone, which decides a Run's Week. */
+    function localDay(date) {
+      const pad = (n) => String(n).padStart(2, "0");
+      return date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate());
+    }
+
+    /** Local day of a workout file's timestamp, falling back to its written date. */
+    function workoutDay(timestamp) {
+      const date = new Date(timestamp);
+      return Number.isNaN(date.getTime()) ? timestamp.slice(0, 10) : localDay(date);
+    }
+
     function fmtDistance(metres, unit) {
       const val = unit === "mi" ? metres / 1609.344 : metres / 1000;
       return val.toFixed(2) + " " + unit;
@@ -254,7 +271,7 @@ export function renderWebCompanionHtml(): string {
       try { data = text ? JSON.parse(text) : null; } catch {}
       if (!res.ok) {
         const msg = (data && data.error && data.error.message) || ("Request failed (" + res.status + ")");
-        throw new Error(msg);
+        throw Object.assign(new Error(msg), { status: res.status });
       }
       return data;
     }
@@ -284,7 +301,7 @@ export function renderWebCompanionHtml(): string {
         runsEl.innerHTML = "<table><thead><tr><th>Date</th><th>Source</th><th class='num'>Distance</th><th></th></tr></thead><tbody>" +
           state.runs.map((r) => {
             const src = (r.recording && r.recording.sourceApp) ? r.recording.sourceApp : "Manual";
-            return "<tr><td>" + r.date + "</td><td>" + src + "</td><td class='num'>" + fmtDistance(r.metres, unit) +
+            return "<tr><td>" + r.date + "</td><td>" + esc(src) + "</td><td class='num'>" + fmtDistance(r.metres, unit) +
               "</td><td class='num'><button class='danger' data-del='" + r.id + "'>Delete</button></td></tr>";
           }).join("") + "</tbody></table>";
         runsEl.querySelectorAll("[data-del]").forEach((btn) => {
@@ -304,14 +321,14 @@ export function renderWebCompanionHtml(): string {
       } else {
         teamsEl.innerHTML = state.teams.map((t) => {
           const rows = t.roster.map((m) =>
-            "<tr><td>" + m.displayName + (m.isMe ? " (you)" : "") + "</td><td class='num'>" +
+            "<tr><td>" + esc(m.displayName) + (m.isMe ? " (you)" : "") + "</td><td class='num'>" +
             fmtDistance(m.weeklyMetres, unit) + "</td><td class='num'>" + fmtDistance(m.seasonMetres, unit) + "</td></tr>"
           ).join("");
           return "<div style='border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:12px;'>" +
             "<div class='row' style='justify-content:space-between;align-items:center;'>" +
-            "<div><strong>" + t.team.name + "</strong> <span class='pill'>#" + t.standing.rank + " · " + t.leagueName + "</span>" +
-            "<div class='muted'>Season total: " + fmtDistance(t.standing.totalMetres, unit) + " · " + t.memberCount + "/" + t.maxMembers + " Runners · Invite code: <strong>" + t.inviteCode + "</strong></div></div>" +
-            "<button class='secondary' style='flex:0;' data-csv='" + t.team.id + "' data-name='" + t.team.name + "'>Export CSV</button>" +
+            "<div><strong>" + esc(t.team.name) + "</strong> <span class='pill'>#" + t.standing.rank + " · " + esc(t.leagueName) + "</span>" +
+            "<div class='muted'>Season total: " + fmtDistance(t.standing.totalMetres, unit) + " · " + t.memberCount + "/" + t.maxMembers + " Runners · Invite code: <strong>" + esc(t.inviteCode) + "</strong></div></div>" +
+            "<button class='secondary' style='flex:0;' data-csv='" + t.team.id + "' data-name='" + esc(t.team.name) + "'>Export CSV</button>" +
             "</div>" +
             "<table style='margin-top:10px;'><thead><tr><th>Runner</th><th class='num'>This Week</th><th class='num'>Season</th></tr></thead><tbody>" +
             rows + "</tbody></table></div>";
@@ -374,7 +391,7 @@ export function renderWebCompanionHtml(): string {
         const times = Array.from(doc.getElementsByTagName("Time")).map((n) => (n.textContent || "").trim()).filter(Boolean);
         const start = times[0] || new Date().toISOString();
         const end = times[times.length - 1] || start;
-        return { date: start.slice(0, 10), metres: Math.round(total), start, end, sourceApp: "TCX Import" };
+        return { date: workoutDay(start), metres: Math.round(total), start, end, sourceApp: "TCX Import" };
       }
       const pts = Array.from(doc.getElementsByTagName("trkpt"));
       let metres = 0;
@@ -395,7 +412,7 @@ export function renderWebCompanionHtml(): string {
         }
       }
       const isoStart = start || new Date().toISOString();
-      return { date: isoStart.slice(0, 10), metres: Math.round(metres), start: isoStart, end: end || isoStart, sourceApp: "GPX Import" };
+      return { date: workoutDay(isoStart), metres: Math.round(metres), start: isoStart, end: end || isoStart, sourceApp: "GPX Import" };
     }
 
     $("btn-gen-token").onclick = async () => {
@@ -434,7 +451,7 @@ export function renderWebCompanionHtml(): string {
       } catch (e) { showStatus(e.message, true); }
     };
 
-    $("run-date").value = new Date().toISOString().slice(0, 10);
+    $("run-date").value = localDay(new Date());
 
     $("btn-send-code").onclick = async () => {
       try {
@@ -479,6 +496,8 @@ export function renderWebCompanionHtml(): string {
       state.token = "";
       state.runner = null;
       localStorage.removeItem("wr_token");
+      $("shortcut-token-box").textContent = "";
+      $("shortcut-token-box").classList.add("hidden");
       render();
     };
 
@@ -531,9 +550,14 @@ export function renderWebCompanionHtml(): string {
     };
 
     if (state.token) {
-      refreshAll().catch(() => {
-        state.token = "";
-        localStorage.removeItem("wr_token");
+      refreshAll().catch((e) => {
+        // Only an expired session signs out; keep it when offline or the server is down.
+        if (e.status === 401) {
+          state.token = "";
+          localStorage.removeItem("wr_token");
+        } else {
+          showStatus(e.message, true);
+        }
         render();
       });
     } else {

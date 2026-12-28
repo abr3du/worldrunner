@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Worldrunner is a team running game: Runners log on-foot distance, which moves their Teams along a virtual Route and up or down Leagues each Season. The Android app lives in `android/`; there is no backend yet (planned: Cloudflare Workers + D1, ADR 0002).
+Worldrunner is a team running game: Runners log on-foot distance, which moves their Teams along a virtual Route and up or down Leagues each Season. The Android app lives in `android/`, and the Cloudflare Workers + D1 backend with its web companion lives in `backend/` (ADR 0002, ADR 0005).
 
 ## Commands
 
@@ -22,13 +22,21 @@ Run Gradle from `android/` (the repo root has no wrapper). Requires JDK 21 (`and
 
 All tests are JVM tests: Compose UI tests run on Robolectric (no emulator needed). `StandingsMapScreenshotTest` renders real pixels (hardware render mode set in `feature/standings/build.gradle.kts`) and writes to `feature/standings/build/outputs/screenshots/`.
 
+Run backend commands from `backend/` (Node 24 or newer):
+
+```sh
+npm ci
+npm run typecheck
+npm test
+```
+
 ## Architecture
 
 Modules (`android/settings.gradle.kts`), using type-safe project accessors (`projects.core.data`) and the version catalog `android/gradle/libs.versions.toml`:
 
 - `:app`: single activity, `WorldrunnerApp` owns the `NavHost` and the bottom bar of four top-level tabs (Home, Teams, Standings, Profile).
 - `:feature:*`: each feature exposes a `@Serializable` route object and a `NavGraphBuilder.xxxScreen(...)` extension in `*Navigation.kt`; `:app` wires them together and passes navigation callbacks (for example `onTeamClick(teamId)`). Navigation passes IDs, never objects. Screens use Hilt `ViewModel`s exposing `StateFlow` UI state.
-- `:core:data`: repository interfaces in `Repositories.kt`. `di/DataModule.kt` binds them to `Fake*Repository` implementations backed by `FakeGameStore`, an in-memory stand-in for the server that applies the server's rules (Run validation, simulated Pending to Confirmed / NeedsAttention sync after a delay). Real implementations must keep the same interfaces. `health/HealthConnectRunSource.kt` is the one real data source: it reads Runs that other apps recorded from Health Connect for the Home import button (ADR 0004).
+- `:core:data`: repository interfaces in `Repositories.kt`. `di/DataModule.kt` binds them to `Worldrunner*Repository` implementations backed by `WorldrunnerStore`: it persists Runs on the phone, queues writes as Pending, and syncs with the backend through `api/WorldrunnerApiClient.kt` when signed in. Without an Account it runs locally with sample Teams from `FakeGameStore`. `health/HealthConnectRunSource.kt` reads Runs that other apps recorded from Health Connect (ADR 0004).
 - `:core:model`: immutable domain models and rules (distance, Week/Season calendar, Run validation, Route).
 - `:core:designsystem`: theme and shared UI such as status labels.
 

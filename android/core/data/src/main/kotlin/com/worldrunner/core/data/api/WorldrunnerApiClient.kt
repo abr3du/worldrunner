@@ -152,7 +152,8 @@ class WorldrunnerApiClient @Inject constructor() {
             val disposition = response.header("Content-Disposition").orEmpty()
             val filename = Regex("""filename="([^"]+)"""").find(disposition)?.groupValues?.get(1)
                 ?: "worldrunner-team.csv"
-            CsvExport(filename = filename, content = raw)
+            // OkHttp's string() strips the UTF-8 BOM that Excel needs to read umlauts and accents.
+            CsvExport(filename = filename, content = "\uFEFF" + raw.removePrefix("\uFEFF"))
         }
     }
 

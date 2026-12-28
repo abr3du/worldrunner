@@ -27,11 +27,19 @@ export class SqliteD1Database implements D1Database {
   }
 
   async batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
-    const out: D1Result<T>[] = [];
-    for (const stmt of statements) {
-      out.push(await stmt.all<T>());
+    // Like D1, a batch is one transaction.
+    this.db.exec("BEGIN");
+    try {
+      const out: D1Result<T>[] = [];
+      for (const stmt of statements) {
+        out.push(await stmt.all<T>());
+      }
+      this.db.exec("COMMIT");
+      return out;
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
     }
-    return out;
   }
 
   async exec(query: string): Promise<void> {

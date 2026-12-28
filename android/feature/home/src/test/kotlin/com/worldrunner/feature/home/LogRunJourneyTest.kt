@@ -77,6 +77,17 @@ class LogRunJourneyTest {
     }
 
     @Test
+    fun negativeDistanceShowsAnErrorInsteadOfCrashing() {
+        compose.setContent { HomeRoute(onTeamClick = {}, viewModel = viewModel) }
+
+        compose.onNodeWithContentDescription("Log run").performClick()
+        compose.onNodeWithText("Distance (km)").performTextInput("-5")
+        compose.onNodeWithText("Save").performClick()
+
+        compose.onNodeWithText("Distance must be more than zero").assertIsDisplayed()
+    }
+
+    @Test
     fun limitErrorUsesTheRunnersUnit() {
         store.setUnit(DistanceUnit.Miles)
         compose.setContent { HomeRoute(onTeamClick = {}, viewModel = viewModel) }

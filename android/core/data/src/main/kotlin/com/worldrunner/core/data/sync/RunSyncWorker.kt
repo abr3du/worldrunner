@@ -66,7 +66,8 @@ class RunSyncWorker(
         }
 
         val syncResult = store.syncAll()
-        return if (syncResult.isSuccess) Result.success() else Result.retry()
+        // A Run can still be Pending after a sync that otherwise succeeded, so retry with backoff.
+        return if (syncResult.isSuccess && !store.hasRunsToSync()) Result.success() else Result.retry()
     }
 }
 
@@ -89,13 +90,17 @@ class AutoSyncScheduler @Inject constructor(
         }
     }
 
-    /** Schedules a network-constrained outbox flush when a Run is queued offline. */
+    /**
+     * Schedules a network-constrained outbox flush when a Run is queued offline. Keeps work already
+     * scheduled: a failing flush calls this itself, and replacing it would restart it at once, without
+     * backoff, for as long as the server rejects it.
+     */
     fun enqueueOutboxFlush() {
         runCatching {
             val request = OneTimeWorkRequestBuilder<RunSyncWorker>()
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .build()
-            WorkManager.getInstance(context).enqueueUniqueWork(OUTBOX_WORK_NAME, ExistingWorkPolicy.REPLACE, request)
+            WorkManager.getInstance(context).enqueueUniqueWork(OUTBOX_WORK_NAME, ExistingWorkPolicy.KEEP, request)
         }
     }
 
