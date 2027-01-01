@@ -128,6 +128,13 @@ class WorldrunnerStore @Inject constructor(
         persistNow()
     }
 
+    /** Whether a signed-in Runner has Runs the server has not answered yet. */
+    fun hasRunsToSync(): Boolean =
+        credentials != null && _persistedRuns.value.any { it.status == SyncStatus.Pending.name }
+
+    // Synchronized with persistWithRemoteCache: concurrent saves share one temporary file, and an older
+    // snapshot must not overwrite a newer one.
+    @Synchronized
     private fun persistNow() {
         val state = PersistedState(
             displayName = _runner.value.displayName,
@@ -142,6 +149,7 @@ class WorldrunnerStore @Inject constructor(
         storage.saveState(state)
     }
 
+    @Synchronized
     private fun persistWithRemoteCache(
         teamsDto: List<com.worldrunner.core.data.api.TeamDetailDto>,
         leaguesDto: Map<String, com.worldrunner.core.data.api.LeagueViewDto>,
@@ -242,13 +250,10 @@ class WorldrunnerStore @Inject constructor(
             val me = api.getMe(creds.serverUrl, creds.accessToken)
             _runner.value = me.runner.toModel().copy(autoImportRuns = _runner.value.autoImportRuns)
 
-            val seasonKey = me.currentWeek.seasonKey
-            val remoteRuns = api.getRunsForSeason(creds.serverUrl, creds.accessToken, seasonKey).runs
-            val remoteByKey = remoteRuns.associateBy { it.idempotencyKey }
-            val stillLocal = _persistedRuns.value.filter {
-                it.idempotencyKey !in remoteByKey && it.status != SyncStatus.Confirmed.name
-            }
-            _persistedRuns.value = remoteRuns.map { PersistedRun.fromDto(it) } + stillLocal
+            val remoteRuns = seasonKeysToSync(LocalDate.parse(me.currentWeek.monday))
+                .flatMap { api.getRunsForSeason(creds.serverUrl, creds.accessToken, it).runs }
+                .map { PersistedRun.fromDto(it) }
+            _persistedRuns.update { local -> mergeRemoteRuns(local, remoteRuns) }
 
             val teamsRes = api.getTeams(creds.serverUrl, creds.accessToken)
             val leagueDtos = mutableMapOf<String, com.worldrunner.core.data.api.LeagueViewDto>()
@@ -355,9 +360,12 @@ class WorldrunnerStore @Inject constructor(
         if (!Week.containing(existingDate).isOpenAt(clock.instant())) return false
 
         val creds = credentials
-        if (creds != null && existing.status == SyncStatus.Confirmed.name) {
-            val remoteOk = runCatching { api.deleteRun(creds.serverUrl, creds.accessToken, runId) }.isSuccess
-            if (!remoteOk) return false
+        // The server also has a Run whose edit is Pending or needs attention: only its id differs from its key.
+        val isOnServer = existing.status == SyncStatus.Confirmed.name || existing.id != existing.idempotencyKey
+        if (creds != null && isOnServer) {
+            val error = runCatching { api.deleteRun(creds.serverUrl, creds.accessToken, runId) }.exceptionOrNull()
+            // 404: already deleted, for example in the web companion.
+            if (error != null && (error as? ApiException)?.httpStatus != 404) return false
         }
         _persistedRuns.update { list -> list.filterNot { it.id == runId } }
         persistNow()
@@ -475,18 +483,17 @@ class WorldrunnerStore @Inject constructor(
             metres = item.metres,
             recording = item.recording,
         )
+        // Only the version that was sent is updated: the Runner may have edited the Run in the meantime.
         runCatching {
             val res = api.upsertRun(creds.serverUrl, creds.accessToken, item.idempotencyKey, req)
             _persistedRuns.update { list ->
-                list.map { if (it.idempotencyKey == item.idempotencyKey) PersistedRun.fromDto(res.run) else it }
+                list.map { if (it == item) PersistedRun.fromDto(res.run) else it }
             }
             persistNow()
         }.onFailure { err ->
             if (err is ApiException && (err.httpStatus == 409 || err.httpStatus == 422)) {
                 _persistedRuns.update { list ->
-                    list.map {
-                        if (it.idempotencyKey == item.idempotencyKey) it.copy(status = SyncStatus.NeedsAttention.name) else it
-                    }
+                    list.map { if (it == item) it.copy(status = SyncStatus.NeedsAttention.name) else it }
                 }
                 persistNow()
             } else {
@@ -542,5 +549,19 @@ class WorldrunnerStore @Inject constructor(
     companion object {
         fun seasonKeyOf(week: Week): String =
             "${week.season.year}-${if (week.season.half == SeasonHalf.First) "H1" else "H2"}"
+
+        /**
+         * The Seasons that can hold open Weeks when the server's Week starts on [serverMonday]: the previous
+         * Week may still be open, and Runners east of UTC may already be in the next one.
+         */
+        internal fun seasonKeysToSync(serverMonday: LocalDate): Set<String> =
+            listOf(-1L, 0L, 1L).map { seasonKeyOf(Week.containing(serverMonday.plusWeeks(it))) }.toSet()
+
+        /** Server Runs win, except over local versions the server has not accepted: those stay visible until resolved. */
+        internal fun mergeRemoteRuns(local: List<PersistedRun>, remote: List<PersistedRun>): List<PersistedRun> {
+            val unsynced = local.filter { it.status != SyncStatus.Confirmed.name }
+            val unsyncedKeys = unsynced.map { it.idempotencyKey }.toSet()
+            return remote.filter { it.idempotencyKey !in unsyncedKeys } + unsynced
+        }
     }
 }

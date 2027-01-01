@@ -27,6 +27,10 @@ import { renderWebCompanionHtml } from "./web/companion.js";
 
 const SESSION_TTL_DAYS = 90;
 const MAGIC_CODE_TTL_MINUTES = 15;
+/** Wrong guesses allowed before a sign-in code stops working, and codes one email can request per hour. */
+const MAX_CODE_ATTEMPTS = 5;
+const MAX_CODES_PER_HOUR = 5;
+const MAX_DISPLAY_NAME_LENGTH = 60;
 const TEAMS_PER_LEAGUE = 10;
 
 interface AccountRow {
@@ -81,6 +85,19 @@ async function readJsonBody<T>(request: Request): Promise<T | null> {
   }
 }
 
+/** Trimmed text of a JSON field. Clients can send any type, so everything but a string reads as empty. */
+function text(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+/** [value] as a UTC instant like 2026-10-06T05:00:00.000Z, the only form every Android version parses. */
+function toUtcInstant(value: unknown): string | null {
+  const raw = text(value);
+  if (!/^\d{4}-\d{2}-\d{2}/.test(raw)) return null;
+  const millis = Date.parse(raw);
+  return Number.isNaN(millis) ? null : new Date(millis).toISOString();
+}
+
 function teamSizeCap(env: Env): number {
   const parsed = Number(env.TEAM_SIZE_CAP);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : 500;
@@ -101,6 +118,8 @@ function toRunnerDto(row: AccountRow): RunnerDto {
 }
 
 function toRunDto(row: RunRow): RunDto {
+  const start = toUtcInstant(row.recording_start);
+  const end = toUtcInstant(row.recording_end);
   return {
     id: row.id,
     idempotencyKey: row.idempotency_key,
@@ -109,11 +128,11 @@ function toRunDto(row: RunRow): RunDto {
     metres: Number(row.metres),
     status: "Confirmed",
     recording:
-      row.recording_id && row.recording_start && row.recording_end
+      row.recording_id && start && end
         ? {
             id: row.recording_id,
-            start: row.recording_start,
-            end: row.recording_end,
+            start,
+            end,
             sourceApp: row.source_app,
           }
         : null,
@@ -169,8 +188,8 @@ interface IncomingImportItem {
   sourceApp?: string | null;
 }
 
-function normalizeImportDate(raw: string | undefined, start: string | null | undefined): string | null {
-  const candidate = (raw ?? start ?? "").trim();
+function normalizeImportDate(raw: unknown, start: unknown): string | null {
+  const candidate = text(raw ?? start);
   if (!candidate) return null;
   const isoDay = candidate.slice(0, 10);
   return isValidIsoDate(isoDay) ? isoDay : null;
@@ -211,7 +230,10 @@ async function handleBatchImport(request: Request, env: Env, account: AccountRow
   const existingRuns = [...existingRes.results];
 
   // Sort earliest start first so overlapping duplicates keep the earliest recording (matches ADR 0004)
-  const ordered = [...items].sort((a, b) => (a.start ?? a.date ?? "").localeCompare(b.start ?? b.date ?? ""));
+  const sortKey = (item: IncomingImportItem) => toUtcInstant(item.start) ?? text(item.date);
+  const ordered = items
+    .map((item, index) => ({ item: item ?? {}, index }))
+    .sort((a, b) => sortKey(a.item).localeCompare(sortKey(b.item)));
 
   let imported = 0;
   let skippedDuplicates = 0;
@@ -219,20 +241,21 @@ async function handleBatchImport(request: Request, env: Env, account: AccountRow
   const createdRuns: RunDto[] = [];
   const errors: Array<{ index: number; code: string; message: string }> = [];
 
-  for (let i = 0; i < ordered.length; i++) {
-    const item = ordered[i]!;
+  for (const { item, index } of ordered) {
     const date = normalizeImportDate(item.date, item.start);
     const metres = normalizeImportMetres(item);
-    const start = item.start?.trim() || null;
-    const end = item.end?.trim() || null;
-    const sourceApp = item.sourceApp?.trim().slice(0, 60) || "Apple Health";
+    const rawStart = text(item.start);
+    const rawEnd = text(item.end);
+    const start = toUtcInstant(rawStart);
+    const end = toUtcInstant(rawEnd);
+    const sourceApp = text(item.sourceApp).slice(0, 60) || "Apple Health";
     const recordingId =
-      item.recordingId?.trim() ||
-      (start && end ? `shortcut:${start}:${end}` : null);
+      text(item.recordingId) ||
+      (rawStart && rawEnd ? `shortcut:${rawStart}:${rawEnd}` : null);
 
     if (!date) {
       rejected++;
-      errors.push({ index: i, code: "INVALID_DATE", message: "Run date must be a valid YYYY-MM-DD or ISO timestamp." });
+      errors.push({ index, code: "INVALID_DATE", message: "Run date must be a valid YYYY-MM-DD or ISO timestamp." });
       continue;
     }
 
@@ -255,7 +278,7 @@ async function handleBatchImport(request: Request, env: Env, account: AccountRow
     const check = validateRun({ metres, date, now, sameDayOtherMetres: sameDayOther });
     if (!check.ok) {
       rejected++;
-      errors.push({ index: i, code: check.code, message: check.message });
+      errors.push({ index, code: check.code, message: check.message });
       continue;
     }
 
@@ -264,11 +287,14 @@ async function handleBatchImport(request: Request, env: Env, account: AccountRow
     const idempotencyKey = recordingId ? `imp:${recordingId}` : `imp:${runId}`;
     const nowIso = now.toISOString();
 
-    await env.DB.prepare(
+    // The key is taken if this recording was imported before and then deleted, or by a concurrent import.
+    const inserted = await env.DB.prepare(
       `INSERT INTO runs (
          id, account_id, idempotency_key, run_date, week_monday, season_key, metres,
          recording_id, recording_start, recording_end, source_app, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (account_id, idempotency_key) DO NOTHING
+       RETURNING id`,
     )
       .bind(
         runId,
@@ -285,7 +311,11 @@ async function handleBatchImport(request: Request, env: Env, account: AccountRow
         nowIso,
         nowIso,
       )
-      .run();
+      .first<{ id: string }>();
+    if (!inserted) {
+      skippedDuplicates++;
+      continue;
+    }
 
     const row: RunRow = {
       id: runId,
@@ -544,6 +574,16 @@ export async function runScheduledJobs(env: Env, now: Date = new Date()): Promis
 }
 
 export async function handleRequest(request: Request, env: Env, now: Date = new Date()): Promise<Response> {
+  try {
+    return await route(request, env, now);
+  } catch (e) {
+    if (e instanceof URIError) return errorJson("INVALID_PATH", "The request path is not valid.", 400);
+    console.error(e);
+    return errorJson("INTERNAL", "Something went wrong. Try again later.", 500);
+  }
+}
+
+async function route(request: Request, env: Env, now: Date): Promise<Response> {
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
@@ -587,21 +627,30 @@ export async function handleRequest(request: Request, env: Env, now: Date = new 
   // POST /v1/auth/magic-link
   if (method === "POST" && path === "/v1/auth/magic-link") {
     const body = await readJsonBody<{ email?: string; displayName?: string }>(request);
-    const email = body?.email?.trim().toLowerCase() ?? "";
+    const email = text(body?.email).toLowerCase();
     if (!email || !email.includes("@") || email.length > 254) {
       return errorJson("INVALID_EMAIL", "Enter a valid email address.", 400);
     }
-    const displayName = body?.displayName?.trim().slice(0, 60) || null;
+    const displayName = text(body?.displayName).slice(0, MAX_DISPLAY_NAME_LENGTH) || null;
     const code = randomSixDigitCode();
     const codeHash = await sha256Hex(code);
     const expiresAt = new Date(now.getTime() + MAGIC_CODE_TTL_MINUTES * 60_000).toISOString();
 
-    await env.DB.prepare(
+    const hourAgo = new Date(now.getTime() - 3_600_000).toISOString();
+    const stored = await env.DB.prepare(
       `INSERT INTO magic_codes (id, email, code_hash, display_name, expires_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+       SELECT ?, ?, ?, ?, ?, ?
+       WHERE (SELECT COUNT(*) FROM magic_codes WHERE email = ? AND created_at > ?) < ?
+       RETURNING id`,
     )
-      .bind(crypto.randomUUID(), email, codeHash, displayName, expiresAt, now.toISOString())
-      .run();
+      .bind(
+        crypto.randomUUID(), email, codeHash, displayName, expiresAt, now.toISOString(),
+        email, hourAgo, MAX_CODES_PER_HOUR,
+      )
+      .first<{ id: string }>();
+    if (!stored) {
+      return errorJson("TOO_MANY_CODES", "Too many sign-in codes requested. Try again in an hour.", 429);
+    }
 
     try {
       const delivery = await sendLoginCodeEmail(env, email, code);
@@ -618,28 +667,32 @@ export async function handleRequest(request: Request, env: Env, now: Date = new 
   // POST /v1/auth/verify
   if (method === "POST" && path === "/v1/auth/verify") {
     const body = await readJsonBody<{ email?: string; code?: string; displayName?: string }>(request);
-    const email = body?.email?.trim().toLowerCase() ?? "";
-    const code = body?.code?.trim() ?? "";
+    const email = text(body?.email).toLowerCase();
+    const code = text(body?.code);
     if (!email || !code) {
       return errorJson("INVALID_CREDENTIALS", "Email and 6-digit code are required.", 400);
     }
 
     const codeHash = await sha256Hex(code);
-    const record = await env.DB.prepare(
-      `SELECT id, display_name FROM magic_codes
-       WHERE email = ? AND code_hash = ? AND used_at IS NULL AND expires_at > ?
-       ORDER BY created_at DESC LIMIT 1`,
+    // Count the attempt before checking it, so parallel guesses cannot get past the limit.
+    const live = await env.DB.prepare(
+      `UPDATE magic_codes SET attempts = attempts + 1
+       WHERE email = ? AND used_at IS NULL AND expires_at > ? AND attempts < ?
+       RETURNING id, code_hash, display_name`,
     )
-      .bind(email, codeHash, now.toISOString())
-      .first<{ id: string; display_name: string | null }>();
+      .bind(email, now.toISOString(), MAX_CODE_ATTEMPTS)
+      .all<{ id: string; code_hash: string; display_name: string | null }>();
+    const match = live.results.find((c) => c.code_hash === codeHash);
 
+    // Only one request can use up a code.
+    const record =
+      match &&
+      (await env.DB.prepare(`UPDATE magic_codes SET used_at = ? WHERE id = ? AND used_at IS NULL RETURNING display_name`)
+        .bind(now.toISOString(), match.id)
+        .first<{ display_name: string | null }>());
     if (!record) {
       return errorJson("INVALID_CODE", "That sign-in code is invalid or expired.", 401);
     }
-
-    await env.DB.prepare(`UPDATE magic_codes SET used_at = ? WHERE id = ?`)
-      .bind(now.toISOString(), record.id)
-      .run();
 
     let account = await env.DB.prepare(
       `SELECT id, email, display_name, unit, created_at FROM accounts WHERE email = ? AND deleted_at IS NULL`,
@@ -649,7 +702,8 @@ export async function handleRequest(request: Request, env: Env, now: Date = new 
 
     if (!account) {
       const fallbackName = email.split("@")[0]?.slice(0, 40) || "Runner";
-      const chosenName = body?.displayName?.trim() || record.display_name || fallbackName;
+      const chosenName =
+        text(body?.displayName).slice(0, MAX_DISPLAY_NAME_LENGTH) || record.display_name || fallbackName;
       const accountId = crypto.randomUUID();
       await env.DB.prepare(
         `INSERT INTO accounts (id, email, display_name, unit, created_at) VALUES (?, ?, ?, 'km', ?)`,
@@ -759,9 +813,9 @@ export async function handleRequest(request: Request, env: Env, now: Date = new 
   // PATCH /v1/me
   if (method === "PATCH" && path === "/v1/me") {
     const body = await readJsonBody<{ displayName?: string; unit?: DistanceUnit }>(request);
-    const nextName = body?.displayName !== undefined ? body.displayName.trim() : account.display_name;
+    const nextName = body?.displayName !== undefined ? text(body.displayName) : account.display_name;
     const nextUnit = body?.unit ?? account.unit;
-    if (!nextName || nextName.length > 60) {
+    if (!nextName || nextName.length > MAX_DISPLAY_NAME_LENGTH) {
       return errorJson("INVALID_DISPLAY_NAME", "Display name must be between 1 and 60 characters.", 400);
     }
     if (nextUnit !== "km" && nextUnit !== "mi") {
@@ -789,19 +843,20 @@ export async function handleRequest(request: Request, env: Env, now: Date = new 
       .bind(account.id)
       .all<{ team_id: string; season_key: string; week_monday: string; metres: number }>();
 
-    for (const row of closedRuns.results) {
-      const w = weekContaining(row.week_monday);
-      if (!isWeekOpenAt(w, now) && Number(row.metres) > 0) {
-        await env.DB.prepare(
+    // One transaction: a retry after a partial failure would credit the Team twice.
+    const statements = closedRuns.results
+      .filter((row) => !isWeekOpenAt(weekContaining(row.week_monday), now) && Number(row.metres) > 0)
+      .map((row) =>
+        env.DB.prepare(
           `INSERT INTO anonymous_team_distance (id, team_id, season_key, week_monday, metres, created_at)
            VALUES (?, ?, ?, ?, ?, ?)`,
-        )
-          .bind(crypto.randomUUID(), row.team_id, row.season_key, row.week_monday, Number(row.metres), now.toISOString())
-          .run();
-      }
-    }
-
-    await env.DB.prepare(`DELETE FROM accounts WHERE id = ?`).bind(account.id).run();
+        ).bind(crypto.randomUUID(), row.team_id, row.season_key, row.week_monday, Number(row.metres), now.toISOString()),
+      );
+    await env.DB.batch([
+      ...statements,
+      env.DB.prepare(`DELETE FROM magic_codes WHERE email = ?`).bind(account.email),
+      env.DB.prepare(`DELETE FROM accounts WHERE id = ?`).bind(account.id),
+    ]);
     return json({ deleted: true });
   }
 
@@ -853,18 +908,28 @@ export async function handleRequest(request: Request, env: Env, now: Date = new 
     const body = await readJsonBody<{
       date?: string;
       metres?: number;
-      recording?: { id: string; start: string; end: string; sourceApp?: string | null } | null;
+      recording?: { id?: unknown; start?: unknown; end?: unknown; sourceApp?: unknown } | null;
     }>(request);
     if (!body || typeof body.date !== "string" || typeof body.metres !== "number") {
       return errorJson("INVALID_BODY", "Expected JSON with 'date' (YYYY-MM-DD) and 'metres' (integer).", 400);
     }
 
+    const recording = {
+      id: text(body.recording?.id) || null,
+      start: toUtcInstant(body.recording?.start),
+      end: toUtcInstant(body.recording?.end),
+      sourceApp: text(body.recording?.sourceApp).slice(0, 60) || null,
+    };
+
     // Check existing run with same idempotencyKey (supports safe retries AND editing while Week is open)
-    const existing = await env.DB.prepare(
-      `SELECT * FROM runs WHERE account_id = ? AND idempotency_key = ? AND deleted_at IS NULL`,
-    )
+    const existing = await env.DB.prepare(`SELECT * FROM runs WHERE account_id = ? AND idempotency_key = ?`)
       .bind(account.id, idempotencyKey)
-      .first<RunRow>();
+      .first<RunRow & { deleted_at: string | null }>();
+
+    // A late retry must not bring back a Run the Runner deleted since.
+    if (existing?.deleted_at) {
+      return errorJson("RUN_DELETED", "This Run was deleted.", 409);
+    }
 
     if (existing) {
       const existingWeek = weekContaining(existing.run_date);
@@ -878,11 +943,11 @@ export async function handleRequest(request: Request, env: Env, now: Date = new 
     }
 
     // Prevent importing the same recording twice under different idempotency keys
-    if (body.recording?.id && !existing) {
+    if (recording.id && !existing) {
       const dupRecording = await env.DB.prepare(
         `SELECT * FROM runs WHERE account_id = ? AND recording_id = ? AND deleted_at IS NULL`,
       )
-        .bind(account.id, body.recording.id)
+        .bind(account.id, recording.id)
         .first<RunRow>();
       if (dupRecording) {
         return json({ run: toRunDto(dupRecording) });
@@ -928,10 +993,10 @@ export async function handleRequest(request: Request, env: Env, now: Date = new 
           week.monday,
           week.season.key,
           body.metres,
-          body.recording?.id ?? existing.recording_id,
-          body.recording?.start ?? existing.recording_start,
-          body.recording?.end ?? existing.recording_end,
-          body.recording?.sourceApp ?? existing.source_app,
+          recording.id ?? existing.recording_id,
+          recording.start ?? existing.recording_start,
+          recording.end ?? existing.recording_end,
+          recording.sourceApp ?? existing.source_app,
           nowIso,
           existing.id,
         )
@@ -945,7 +1010,8 @@ export async function handleRequest(request: Request, env: Env, now: Date = new 
       `INSERT INTO runs (
          id, account_id, idempotency_key, run_date, week_monday, season_key, metres,
          recording_id, recording_start, recording_end, source_app, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (account_id, idempotency_key) DO NOTHING`,
     )
       .bind(
         runId,
@@ -955,16 +1021,19 @@ export async function handleRequest(request: Request, env: Env, now: Date = new 
         week.monday,
         week.season.key,
         body.metres,
-        body.recording?.id ?? null,
-        body.recording?.start ?? null,
-        body.recording?.end ?? null,
-        body.recording?.sourceApp ?? null,
+        recording.id,
+        recording.start,
+        recording.end,
+        recording.sourceApp,
         nowIso,
         nowIso,
       )
       .run();
 
-    const created = await env.DB.prepare(`SELECT * FROM runs WHERE id = ?`).bind(runId).first<RunRow>();
+    // Read by key: a concurrent retry with the same key may have created the Run first.
+    const created = await env.DB.prepare(`SELECT * FROM runs WHERE account_id = ? AND idempotency_key = ?`)
+      .bind(account.id, idempotencyKey)
+      .first<RunRow>();
     return json({ run: toRunDto(created!) }, 201);
   }
 
@@ -1011,7 +1080,7 @@ export async function handleRequest(request: Request, env: Env, now: Date = new 
   // POST /v1/teams
   if (method === "POST" && path === "/v1/teams") {
     const body = await readJsonBody<{ name?: string; maxMembers?: number }>(request);
-    const name = body?.name?.trim() ?? "";
+    const name = text(body?.name);
     if (!name || name.length < 2 || name.length > 80) {
       return errorJson("INVALID_TEAM_NAME", "Team name must be between 2 and 80 characters.", 400);
     }
@@ -1062,7 +1131,7 @@ export async function handleRequest(request: Request, env: Env, now: Date = new 
   // POST /v1/teams/join
   if (method === "POST" && path === "/v1/teams/join") {
     const body = await readJsonBody<{ inviteCode?: string }>(request);
-    const code = normalizeInviteCode(body?.inviteCode ?? "");
+    const code = normalizeInviteCode(text(body?.inviteCode));
     if (!code) {
       return errorJson("INVALID_INVITE_CODE", "Enter a Team Invite code.", 400);
     }

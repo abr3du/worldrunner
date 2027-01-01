@@ -92,7 +92,7 @@ class ApiContractTest {
             val client = WorldrunnerApiClient()
             val export = client.exportTeamCsv(server.url("/").toString(), "secret-token", "team-1", DistanceUnit.Kilometres)
             assertEquals("lg-albatros-2026-H2.csv", export.filename)
-            assertTrue(export.content.contains("Alex,42.00"))
+            assertEquals("\uFEFFDisplay name,Season total (km)\r\nAlex,42.00\r\n", export.content)
             val recorded = server.takeRequest()
             assertEquals("Bearer secret-token", recorded.getHeader("Authorization"))
             assertEquals("/v1/teams/team-1/export.csv?unit=km", recorded.path)
